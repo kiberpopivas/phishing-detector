@@ -3,134 +3,110 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
 <title>Phishing Detector</title>
 <!--
-README: adding reputation feeds (Safe Browsing, VirusTotal) later
-1. Never put API keys in this file: anything sent to the browser is public.
-2. Deploy a small server route, e.g. POST /api/reputation {url}. It reads the key from an
-   environment variable, calls the provider, and returns only {listed, source, checkedAt}.
-     app.post("/api/reputation", rateLimit, async (req, res) => {
-       const key = process.env.REPUTATION_API_KEY; // server only
-       // validate req.body.url (http/https, max length), call provider, cache, reply
-     });
-3. Protect the route: authentication, rate limits, strict CORS, no logging of query strings.
-4. Never fetch the submitted URL from your server without SSRF protection.
-5. In analyze(), merge a positive hit as one more finding. A "not listed" answer must not lower the score.
-6. Tell users that URLs leave their device, and strip tokens before sending.
+Backend later: keep API keys on a server you control. Send the URL to your own /api/reputation
+route, rate limit it, strip tokens first, and treat "not listed" as unknown rather than safe.
 -->
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:wght@600&family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark;--bg:#0d1420;--panel:#151e2e;--line:#2a3850;--text:#e6edf7;--mute:#93a4bf;--accent:#5cc8ff;--low:#4fd1a1;--mid:#ffc24b;--high:#ff6b7a;--mono:"IBM Plex Mono",ui-monospace,monospace;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
-*,*::before,*::after{box-sizing:inherit}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif}
-main{max-width:70rem;margin:auto;padding:1.5rem 1rem}
-h1{font:600 1.7rem var(--mono);margin:0}h2{font-size:1.1rem;margin:0 0 .75rem}
-p{margin:.4rem 0}.mute{color:var(--mute);font-size:.9rem}
-.banner{border-left:4px solid var(--mid);background:var(--panel);padding:.6rem 1rem;margin:1rem 0}
-button,input,select{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:.55rem .85rem}
-button{cursor:pointer}button:hover{border-color:var(--accent)}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.primary{background:var(--accent);color:#06121f;border-color:var(--accent);font-weight:600}
-.row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
-#url{flex:1 1 18rem;min-width:0;font-family:var(--mono);background:#090f19;padding:.8rem}
-.presets{margin-top:.6rem}.presets button{font-size:.85rem;padding:.3rem .65rem}
-.grid{display:grid;gap:1rem;grid-template-columns:minmax(0,2fr) minmax(0,1fr);margin-top:1rem}
-@media(max-width:820px){.grid{grid-template-columns:minmax(0,1fr)}}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:1rem;margin-bottom:1rem}
-.stale{opacity:.45}
-.verdict{display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center}
-svg{width:13rem;max-width:100%}
-path{fill:none;stroke-width:14;stroke-linecap:round}
-#arc{stroke-dasharray:100;stroke-dashoffset:100;transition:stroke-dashoffset .8s ease,stroke .4s}
-svg text{fill:var(--text);font:600 30px var(--mono)}
-.badge{display:inline-block;border:2px solid;border-radius:99px;padding:.15rem .8rem;font-weight:600}
-.low{color:var(--low)}.mid{color:var(--mid)}.high{color:var(--high)}.info{color:var(--mute)}
-#anatomy{display:flex;flex-wrap:wrap;gap:.5rem}
-.seg{border-top:3px solid var(--c);background:#090f19;padding:.35rem .55rem;max-width:100%}
-.seg b{display:block;color:var(--c);font-size:.75rem}
-.seg code{font-family:var(--mono);overflow-wrap:anywhere}
-.seg small{display:block;font:.85rem var(--mono);color:var(--text);overflow-wrap:anywhere}
-.check{display:flex;gap:.5rem;align-items:flex-start;margin:.6rem 0}
-.seg.risk{outline:2px solid var(--high);background:#35141d}
-ul{list-style:none;padding:0;margin:0}
-#findings li{border-top:1px solid var(--line);padding:.6rem 0;overflow-wrap:anywhere}
-.id{font:.8rem var(--mono);color:var(--mute);margin-left:.5rem}
-#history button{width:100%;text-align:left;margin-top:.4rem;font:.8rem var(--mono);overflow-wrap:anywhere}
-#history{max-height:28rem;overflow:auto}
-#filter{width:100%}#level{margin:.4rem 0;width:100%}
-@media(prefers-reduced-motion:reduce){#arc{transition:none}}
+:root{color-scheme:dark;--bg:#17191c;--sheet:#1e2125;--rule:#474d55;--text:#ebe8e1;--mute:#aeb0b3;--low:#8cc79c;--mid:#e3b15a;--high:#f08575;--info:#aeb0b3;--mono:"IBM Plex Mono",ui-monospace,monospace;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 "IBM Plex Sans",system-ui,sans-serif}
+main{max-width:66rem;margin:auto;padding:1rem}
+h1,h2,.big{font-family:"Source Serif 4",Georgia,serif;margin:0}h1{font-size:2rem}header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.5rem;border-bottom:3px double var(--rule)}
+h2{font-size:1.1rem;border-bottom:1px solid var(--rule);margin:1.4rem 0 .5rem}
+button,input,textarea,select{font:inherit;color:inherit;background:var(--sheet);border:1px solid var(--rule);border-radius:2px;padding:.4rem .7rem;max-width:100%}
+button{cursor:pointer}button:hover{border-color:var(--text)}button:disabled{opacity:.45;cursor:default}
+button[aria-pressed=true],.primary{background:var(--text);color:var(--bg)}
+:focus-visible{outline:2px solid var(--mid);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:.4rem;margin:.5rem 0;align-items:center}
+.wide{flex:1 1 18rem;font-family:var(--mono);min-width:0}textarea{width:100%;font-family:var(--mono)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:1rem}
+.big{font-size:3rem;line-height:1}
+meter{width:100%;height:.8rem}
+.mute{color:var(--mute);font-size:.88rem}.low{color:var(--low)}.mid{color:var(--mid)}.high{color:var(--high)}.info{color:var(--info)}
+code{font-family:var(--mono);overflow-wrap:anywhere}
+.owner{border-block:1px solid var(--rule);padding:.6rem 0;margin-top:1rem}.owner code{font-size:1.35rem;display:block}
+#anatomy{display:flex;flex-wrap:wrap}
+.seg{border:1px solid var(--rule);margin:0 -1px -1px 0;padding:.3rem .6rem;max-width:100%}
+.seg b,.seg small{display:block;font-size:.76rem;color:var(--mute);overflow-wrap:anywhere}
+.seg.risk{border-bottom:4px solid var(--high)}.seg.risk b{color:var(--high)}
+ul{list-style:none;padding:0;margin:0}li{border-bottom:1px solid var(--rule);padding:.45rem 0;overflow-wrap:anywhere}
+li button{width:100%;text-align:left;border:0;background:none;padding:0}
+mark{background:var(--high);color:var(--bg)}
+details{border-bottom:1px solid var(--rule);padding:.5rem 0}summary{cursor:pointer;font-weight:600}
 </style>
 </head>
 <body>
 <main>
-<header>
-  <h1>Phishing Detector</h1>
-  <p class="mute">Check a link before you open it. Scans run in your browser and never visit the link.</p>
-</header>
-<p class="banner" role="note"><strong>Heuristics only.</strong> A low score does not mean a link is safe. This tool does not replace reputation feeds or sandboxing.</p>
+<header><h1>Phishing Detector</h1><div class="row" role="group" aria-label="Language"><button data-lang="en" lang="en" aria-pressed="true">EN</button><button data-lang="ru" lang="ru" aria-pressed="false">RU</button></div></header>
+<p class="mute">Reads a link without visiting it. These are heuristics: a low score is not proof of safety, and they don't replace reputation feeds or sandboxing.</p>
+<nav class="row" aria-label="Mode">
+  <button data-mode="single" aria-pressed="true">Single link</button><button data-mode="compare" aria-pressed="false">Compare two</button><button data-mode="bulk" aria-pressed="false">Bulk and text</button>
+</nav>
+<p id="msg" class="mute" role="status">Enter scans. Esc clears.</p>
 
-<section class="panel" role="search" aria-label="Scan a URL">
-  <div class="row">
-    <input id="url" type="text" inputmode="url" autocomplete="off" spellcheck="false" maxlength="4000" aria-label="URL to check" placeholder="https://example.com/login">
-    <button id="paste" type="button">Paste</button>
-    <button id="clear" type="button">Clear</button>
-    <button id="scan" type="button" class="primary">Scan link</button>
+<section id="single">
+  <div class="row"><input id="url" class="wide" maxlength="4000" autocomplete="off" spellcheck="false" aria-label="URL to check" placeholder="Paste a link"><button id="scan" class="primary">Scan</button><button id="paste">Paste</button><button id="clear">Clear</button></div>
+  <div class="row" id="presets"></div>
+  <div class="cols">
+    <div>
+      <div aria-live="polite"><span id="score" class="big">–</span> <strong id="badge">Not scanned</strong></div>
+      <meter id="meter" min="0" max="100" low="25" high="60" optimum="0" value="0" aria-label="Risk score"></meter>
+      <div class="row"><button id="copy" disabled>Copy Markdown</button><button id="download" disabled>Download JSON</button><button id="defanged" disabled>Copy defanged link</button><button id="permalink" disabled>Copy permalink</button></div>
+      <label class="mute"><input type="checkbox" id="hashing"> Add SHA-256 fingerprint of the masked link</label>
+      <p id="hash" class="mute"></p>
+      <textarea id="fallback" rows="5" readonly hidden aria-label="Text to copy"></textarea>
+      <div class="owner"><span class="mute">Actual owner (eTLD+1)</span><code id="owner">–</code></div>
+      <h2>URL anatomy</h2><div id="anatomy"></div>
+      <h2>Findings</h2><ul id="findings"></ul>
+    </div>
+    <aside>
+      <h2>History</h2>
+      <div class="row"><input id="filter" class="wide" type="search" aria-label="Filter history" placeholder="Filter"><select id="level" aria-label="Verdict filter"><option value="">All</option><option value="low">Low</option><option value="mid">Suspicious</option><option value="high">High</option></select></div>
+      <label class="mute"><input type="checkbox" id="mask" checked> Mask sensitive query params when saving</label>
+      <p class="mute">Applies to new scans only. Values already redacted cannot be restored. Reports are not masked.</p>
+      <ul id="history"></ul><div class="row"><button id="wipe">Clear history</button></div>
+    </aside>
   </div>
-  <div class="row presets" id="presets" aria-label="Sample URLs"></div>
-  <p id="msg" class="mute" role="status">Press Enter to scan, Esc to clear.</p>
 </section>
 
-<div class="grid">
-  <div>
-    <section class="panel" id="result" aria-label="Verdict">
-      <div class="verdict">
-        <svg viewBox="0 0 200 115" role="img" aria-labelledby="gaugeTitle">
-          <title id="gaugeTitle">No scan yet</title>
-          <path d="M15 100A85 85 0 0 1 185 100" stroke="#2a3850"/>
-          <path id="arc" d="M15 100A85 85 0 0 1 185 100" pathLength="100"/>
-          <text id="score" x="100" y="96" text-anchor="middle">–</text>
-        </svg>
-        <div aria-live="polite">
-          <span id="badge" class="badge info">Not scanned</span>
-          <p id="summary" class="mute">Enter a link or pick a sample.</p>
-          <div class="row">
-            <button id="copy" type="button" disabled>Copy Markdown</button>
-            <button id="download" type="button" disabled>Download JSON</button>
-          </div>
-        </div>
-      </div>
-      <textarea id="fallback" hidden readonly rows="8" style="width:100%" aria-label="Report text"></textarea>
-    </section>
-    <section class="panel"><h2>URL anatomy</h2><div id="anatomy"><span class="mute">The parts of your link appear here as you type.</span></div></section>
-    <section class="panel"><h2>Findings</h2><ul id="findings"><li class="mute">Scan a link to see which rules it triggers.</li></ul></section>
-  </div>
-  <aside class="panel" aria-label="Scan history">
-    <h2>History</h2>
-    <input id="filter" type="search" placeholder="Filter by URL" aria-label="Filter history by URL">
-    <select id="level" aria-label="Filter history by verdict"><option value="">All verdicts</option><option value="low">Low Risk</option><option value="mid">Suspicious</option><option value="high">High Risk</option></select>
-    <label class="check"><input id="mask" type="checkbox" checked> Mask sensitive query params when saving</label>
-    <ul id="history"></ul>
-    <p class="mute">Saved only in this browser. Masking applies to history, not to exported reports.</p>
-    <button id="wipe" type="button">Clear history</button>
-  </aside>
-</div>
-</main>
+<section id="compare" hidden>
+  <div class="row"><input id="a" class="wide" maxlength="4000" aria-label="First URL" placeholder="Link you trust"><input id="b" class="wide" maxlength="4000" aria-label="Second URL" placeholder="Link you doubt"><button id="diff" class="primary">Compare</button></div>
+  <p id="same" aria-live="polite"></p><div class="cols" id="pair"></div>
+</section>
 
+<section id="bulk" hidden>
+  <textarea id="text" rows="7" maxlength="100000" aria-label="Text containing links" placeholder="Paste an email or a list, or drop a .txt file here. Links need http, https, www or data: to be found."></textarea>
+  <div class="row"><input type="file" id="file" accept=".txt,text/plain" aria-label="Choose a text file"><button id="run" class="primary">Extract and scan</button><button id="csv" disabled>Export CSV</button><button id="json" disabled>Export JSON</button></div>
+  <ul id="results"></ul>
+</section>
+
+<details><summary>Trusted domains (saved only in this browser)</summary>
+  <p class="mute">One domain per line. Softer signals stop counting. Credentials, data: links, hidden or lookalike characters and similar threats still do.</p>
+  <textarea id="trusted" rows="3" aria-label="Trusted domains"></textarea><div class="row"><button id="savetrust">Save list</button></div></details>
+<details><summary>Rule weights and legend</summary><p class="mute">0–24 Low, 25–59 Suspicious, 60–100 High. Weights add up and stop at 100.</p><ul id="legend"></ul></details>
+<div class="row"><button id="tests">Run self-tests</button><span id="testout" class="mute"></span></div>
+</main>
 <script type="module">
 const $ = id => document.getElementById(id);
 const el = (tag, text, cls) => { const n = document.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; };
-
-/* ---------- data ---------- */
 const BRANDS = Object.fromEntries(Object.entries({
   google:"google.com google.co.uk google.com.ua google.de", paypal:"paypal.com paypal.me", apple:"apple.com",
   icloud:"icloud.com", microsoft:"microsoft.com", amazon:"amazon.com amazon.co.uk amazon.de", facebook:"facebook.com",
-  instagram:"instagram.com", netflix:"netflix.com", github:"github.com", binance:"binance.com",
+  instagram:"instagram.com", netflix:"netflix.com", github:"github.com github.io", binance:"binance.com",
   coinbase:"coinbase.com", metamask:"metamask.io", dropbox:"dropbox.com", linkedin:"linkedin.com",
   whatsapp:"whatsapp.com", wikipedia:"wikipedia.org"
 }).map(([k, v]) => [k, v.split(" ")]));
 const SHORTENERS = "bit.ly tinyurl.com t.co goo.gl ow.ly is.gd buff.ly rebrand.ly cutt.ly shorturl.at rb.gy tiny.cc".split(" ");
 const RISKY_TLDS = "zip mov top xyz tk ml ga cf gq icu click work rest cam".split(" ");
-const SUFFIXES = "co.uk org.uk ac.uk com.au com.br co.jp co.in com.ua in.ua co.nz com.tr com.cn co.za".split(" ");
+const SUFFIXES = "co.uk org.uk ac.uk com.au com.br co.jp co.in com.ua in.ua co.nz com.tr com.cn co.za github.io pages.dev vercel.app netlify.app web.app blogspot.com herokuapp.com".split(" ");
+const COMBO = "login signin support secure verify account update help service pay".split(" ");
+const REDIRECTS = "next url redirect redirect_uri return return_url returnurl dest destination continue".split(" ");
+const RULE_VERSION = "2.0.0", SCHEMA_VERSION = 2;
+const SOFT = "KEY-01 QRY-01 QRY-02 HST-03 HST-06 HST-07 TYP-02 TYP-03 TYP-04 TYP-06 OBF-06".split(" ");
 const WORDS = "verify login signin wallet update secure account confirm password banking unlock suspend invoice webscr".split(" ");
 const SECRET_PARAMS = ["token","session","auth","password","apikey","jwt"];
 const MASKED_PARAMS = [...SECRET_PARAMS, "key"];
@@ -201,7 +177,10 @@ function decodeDepth(s) {
 // A keyword counts only when no letter or digit touches it.
 const hasWord = (text, word) => new RegExp(`(?<![\\p{L}\\p{N}])${word}(?![\\p{L}\\p{N}])`, "u").test(text);
 const paramNames = search => [...new URLSearchParams(search)].map(([name]) => name.toLowerCase());
-const clean = s => s.replace(/^[\s\u0000-\u001f\u200b]+|[\s\u0000-\u001f\u200b]+$/g, "");
+const clean = s => s.replace(/^[ \t\r\n\u0000-\u001f]+|[ \t\r\n\u0000-\u001f]+$/g, "");
+const INVISIBLE = /[\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g;
+const show = s => s.replace(INVISIBLE, c => `[U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}]`);
+const readAs = s => [...s].map(c => CONFUSABLES[c] || c).join("");
 
 function redact(input) {
   let out = input;
@@ -217,7 +196,9 @@ function redact(input) {
 
 /* ---------- parsing ---------- */
 function parse(input) {
-  let text = clean(input);
+  if (input.length > 4000) return { error: "Links over 4,000 characters aren't scanned." };
+  const raw = clean(input);
+  let text = raw.replace(INVISIBLE, "");
   if (!text) return { error: "Enter a link to scan." };
   const special = /^(javascript|data|file|vbscript|blob|mailto):/i.test(text);
   // Browsers read "\" as "/" in web addresses, and accept any number of slashes after the scheme.
@@ -242,16 +223,16 @@ function parse(input) {
   const host = url.hostname.replace(/\.$/, "");
   const ip = /^(\d{1,3}\.){3}\d{1,3}$/.test(host) || host.startsWith("[");
   const labels = ip || !host ? [] : host.split(".");
-  const size = SUFFIXES.includes(labels.slice(-2).join(".")) ? 2 : 1;
+  const size = labels.length > 2 && SUFFIXES.includes(labels.slice(-2).join(".")) ? 2 : 1;
   const tld = labels.length > size ? labels.slice(-size).join(".") : "";
   const sld = ip ? "" : labels[Math.max(0, labels.length - size - 1)] || "";
   const subs = labels.slice(0, Math.max(0, labels.length - size - 1));
-  return { text, url, hasScheme, special, rawHost, host, ip, tld, sld, subs,
+  return { raw, text, url, hasScheme, special, rawHost, host, ip, tld, sld, subs,
     domain: ip ? host : [sld, tld].filter(Boolean).join(".") };
 }
 
 /* ---------- rules ---------- */
-function analyze(p) {
+function analyze(p, trusted = []) {
   const found = [], { url, host, sld, subs, domain } = p;
   const add = (id, severity, weight, part, title, why) => found.push({ id, severity, weight, part, title, why });
 
@@ -285,12 +266,12 @@ function analyze(p) {
     // On github.io the name before it belongs to a user, so only that part is checked.
     for (const brand of Object.keys(BRANDS)) {
       const b = skeleton(brand), dist = levenshtein(skel, b);
-      if (domain !== "github.io") {
-      if (label === brand) hits.push(["TYP-02", "mid", 25, "tld", `"${brand}" on an unlisted domain`, `${domain} is not on the watchlist of official ${brand} domains. It may be regional, but verify it.`]);
+            if (label === brand) hits.push(["TYP-02", "mid", 25, "tld", `"${brand}" on an unlisted domain`, `${domain} is not on the watchlist of official ${brand} domains. It may be regional, but verify it.`]);
       else if (dist === 0) hits.push(["TYP-01", "high", 50, "root", `Imitates ${brand}`, `"${label}" looks like "${brand}" after swapping lookalike characters.`]);
       else if (b.length >= 5 && dist <= (b.length >= 8 ? 2 : 1)) hits.push(["TYP-03", "high", 40, "root", `Close to ${brand}`, `"${label}" is ${dist} edit(s) away from "${brand}".`]);
+      else if (COMBO.map(skeleton).some(w => skel === b + w || skel === w + b || skel.split("-").includes(b) && skel.split("-").includes(w)))
+        hits.push(["TYP-06", "high", 40, "root", `${brand} combined with a trust word`, `${domain} pairs a brand with words like login or secure.`]);
       else if (skel.split("-").includes(b) || (b.length >= 6 && skel.includes(b))) hits.push(["TYP-04", "high", 35, "root", `${brand} inside another name`, `The registered domain is ${domain}, not an official ${brand} domain.`]);
-      }
       if (subs.some(s => skeleton(punyDecode(s)).split("-").includes(b))) hits.push(["TYP-05", "high", 35, "sub", `${brand} used as a subdomain`, `The site that controls this link is ${domain}, not ${brand}.`]);
     }
     hits.sort((a, b) => b[2] - a[2]).slice(0, 2).forEach(h => add(...h));
@@ -313,190 +294,475 @@ function analyze(p) {
     `Carries ${secrets.join(", ")}. Links like this can leak access to an account.`);
   if (/\.(pdf|docx?|xlsx?|jpe?g|png|txt)\.(exe|scr|js|bat|cmd|msi|vbs|apk|html?|zip)$/.test(path.text))
     add("OBF-04", "high", 35, "path", "Double file extension", "The file pretends to be a document or image but is another type.");
-  if (/(https?:)?\/\/[a-z0-9-]+\./.test(query.text)) add("OBF-05", "mid", 12, "query", "Link inside the query", "It may redirect you to a second site.");
   if (p.text.length > 120) add("OBF-06", "mid", 8, "path", "Very long URL", "Length can hide the important parts.");
 
-  const score = Math.min(100, found.reduce((sum, f) => sum + f.weight, 0));
+  const decoded = path.text + query.text;
+  if (p.raw !== p.raw.replace(INVISIBLE, "") || decoded.search(INVISIBLE) >= 0)
+    add("INV-01", "high", 60, p.rawHost !== host ? "root" : "path", "Invisible or direction-changing characters", `Hidden characters can reorder or disguise text: ${show(p.raw).slice(0, 160)}`);
+  const params = [...url.searchParams];
+  for (const [name, value] of params) {
+    if (!REDIRECTS.includes(name.toLowerCase()) || !/^\s*([a-z]+:)?[\/\\]{2}/i.test(value)) continue;
+    let target;
+    try { target = new URL(value, url).hostname; } catch { continue; }
+    if (target && target !== host && !target.endsWith("." + domain) && target !== domain) {
+      add("RDR-01", "mid", 25, "query", "Redirects to another site", `"${name}" points to ${target}.`);
+      break;
+    }
+  }
+  if (/(https?:)?\/\/[a-z0-9-]+\./.test(query.text)) if (!found.some(f => f.id === "RDR-01")) add("OBF-05", "mid", 12, "query", "Link inside the query", "It may redirect you to a second site.");
+  const entropy = s => [...new Set(s)].reduce((sum, c) => { const f = s.split(c).length - 1; return sum - f / s.length * Math.log2(f / s.length); }, 0);
+  if (params.some(([, v]) => v.length >= 24 && !/[\/ .]/.test(v) && entropy(v.slice(0, 200)) >= 4))
+    add("QRY-02", "info", 8, "query", "Random-looking token", "Long random values are common in tracking and one-off phishing links, and in normal sessions.");
+  if (url.port && /(login|signin|auth|verify|account|password)/.test(path.text))
+    add("PRO-04", "high", 15, "port", "Sign-in path on an unusual port", `A login-style page on port ${url.port} is rarely legitimate.`);
+
+  const entry = trusted.find(d => host === d || host.endsWith("." + d));
+  if (entry) {
+    for (const f of found) if (SOFT.includes(f.id)) { f.weight = 0; f.severity = "info"; f.why += " (Not scored: allowlisted.)"; }
+    add("TRU-00", "info", 0, "", "On your allowlist", `${entry} is trusted in this browser only. Severe findings still count.`);
+  }
+  const rawScore = found.reduce((sum, f) => sum + f.weight, 0);
+  const score = Math.min(100, rawScore);
   const level = score >= 60 ? "high" : score >= 25 ? "mid" : "low";
-  return { input: p.text, host, registeredDomain: domain, score, level,
+  found.sort((a, b) => b.weight - a.weight || a.id.localeCompare(b.id) || a.part.localeCompare(b.part));
+  return { schemaVersion: SCHEMA_VERSION, ruleVersion: RULE_VERSION, input: p.raw, host, registeredDomain: domain, score, level,
     verdict: { low: "Low Risk", mid: "Suspicious", high: "High Risk" }[level],
-    findings: found.sort((a, b) => b.weight - a.weight), scannedAt: new Date().toISOString() };
+    scoreBreakdown: { rawTotal: rawScore, cap: 100, items: found.filter(f => f.weight).map(f => ({ ruleId: f.id, weight: f.weight })) },
+    findings: found, scannedAt: new Date().toISOString() };
 }
 
-/* ---------- rendering ---------- */
-function renderAnatomy(p, findings) {
-  const u = p.url, box = $("anatomy");
-  const parts = p.special
-    ? [["scheme", "Scheme", u.protocol, "#5cc8ff"], ["path", "Content", u.pathname, "#f49ac1"]]
-    : [["scheme", "Scheme", p.hasScheme ? u.protocol : "(assumed https:)", "#5cc8ff"],
-       ["user", "User info", u.username ? u.username + (u.password ? ":••••" : "") + "@" : "", "#ffc24b"],
-       ["sub", "Subdomains", p.subs.join("."), "#c4a7ff"],
-       ["root", p.ip ? "IP host" : "Root domain", p.ip ? p.host : p.sld, "#4fd1a1"],
-       ["tld", "TLD", p.tld && "." + p.tld, "#7ee0e8"],
-       ["port", "Port", u.port, "#ffc24b"],
-       ["path", "Path", u.pathname, "#f49ac1"],
-       ["query", "Query and fragment", u.search + u.hash, "#b8c4d9"]];
-  box.replaceChildren(...parts.filter(x => x[2]).map(([key, name, value, color]) => {
+/* ---------- storage ---------- */
+const load = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
+const store = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { $("msg").textContent = "This browser refused to save."; return false; } };
+const validEntry = h => h && typeof h.url === "string" && Number.isFinite(h.score) && ["low","mid","high"].includes(h.level);
+const saved = load("phish-history-v2");
+// A newer version of this page may own the data, so leave it untouched.
+const frozen = saved?.v > SCHEMA_VERSION;
+let entries = (saved?.v === SCHEMA_VERSION ? saved.items : saved ? [] : load("phish-history-v1"));
+entries = Array.isArray(entries) ? entries.filter(validEntry).slice(0, 50) : [];
+const persist = () => {
+  // Drop the old copy once the new one is written, so unmasked links don't linger.
+  if (!frozen && store("phish-history-v2", { v: SCHEMA_VERSION, items: entries })) try { localStorage.removeItem("phish-history-v1"); } catch {}
+};
+const storedTrust = load("phish-trust-v1");
+let trusted = Array.isArray(storedTrust) ? storedTrust.filter(d => typeof d === "string" && d.includes(".")) : [];
+
+/* ---------- helpers ---------- */
+const defang = s => show(s).replace(/^http/i, "hxxp").replace(/\./g, "[.]").replace(/`/g, "%60").replace(/[\r\n]/g, " ");
+async function fingerprint(s) {
+  if (!globalThis.crypto?.subtle) return null;
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); $("msg").textContent = "Copied."; }
+  catch {
+    setMode("single");
+    const box = $("fallback"); box.hidden = false; box.value = text; box.focus(); box.select();
+    $("msg").textContent = "Copying is blocked. The text is selected: press Ctrl+C or ⌘C.";
+  }
+}
+function saveFile(name, text, type) {
+  const a = el("a");
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const check = text => { const p = parse(text); return p.error ? { p } : { p, r: analyze(p, trusted) }; };
+const findingItem = f => {
+  const li = el("li");
+  li.append(el("strong", `${f.title} `, f.severity), el("code", `${f.id} +${f.weight}`), el("div", show(f.why), "mute"));
+  return li;
+};
+
+/* ---------- single link ---------- */
+function anatomy(p, findings) {
+  const u = p.url;
+  const parts = p.special ? [["scheme", "Scheme", u.protocol], ["path", "Content", u.pathname.slice(0, 300)]] : [
+    ["scheme", "Scheme", p.hasScheme ? u.protocol : "(assumed https:)"],
+    ["user", "User info", u.username ? u.username + (u.password ? ":••••" : "") + "@" : ""],
+    ["sub", "Subdomains", p.subs.join(".")], ["root", p.ip ? "IP host" : "Registered name", p.ip ? p.host : p.sld],
+    ["tld", "Suffix", p.tld && "." + p.tld], ["port", "Port", u.port], ["path", "Path", u.pathname], ["query", "Query and fragment", u.search + u.hash]];
+  $("anatomy").replaceChildren(...parts.filter(x => x[2]).map(([key, name, value]) => {
     const risk = findings.some(f => f.part === key && f.weight > 0);
     const seg = el("div", null, risk ? "seg risk" : "seg");
-    seg.style.setProperty("--c", color);
-    seg.append(el("b", risk ? name + " ⚠ flagged" : name), el("code", value));
-    if (key === "root" && p.host.includes("xn--")) seg.append(el("small", "Displays as " + unicodeHost(p.host)));
+    seg.append(el("b", risk ? name + " (flagged)" : name), el("code", show(value)));
+    if (key === "root") {
+      const shown = unicodeHost(p.host);
+      if (shown !== p.host) seg.append(el("small", "Displays as " + shown));
+      if (readAs(shown) !== shown) seg.append(el("small", "Can be read as " + readAs(shown)));
+      if (p.rawHost !== p.host) seg.append(el("small", "Typed as " + show(p.rawHost)));
+    }
     return seg;
   }));
+  $("owner").textContent = p.special ? "None: this is not a website address" : p.domain;
 }
-
-let report = null;
-function setGauge(score, level, verdict, summary) {
-  $("arc").style.strokeDashoffset = 100 - (score ?? 0);
-  $("arc").style.stroke = score ? `var(--${level})` : "transparent";
-  $("score").textContent = score ?? "–";
-  $("gaugeTitle").textContent = score == null ? "No score" : `Risk score ${score} out of 100`;
-  $("badge").textContent = verdict;
-  $("badge").className = "badge " + level;
-  $("summary").textContent = summary;
-  $("copy").disabled = $("download").disabled = !report;
+let report = null, run = 0;
+const buttons = ["copy", "download", "defanged", "permalink"];
+function reset(label = "Not scanned", why = "Scan a link to see which rules it triggers.") {
+  run++; report = null;
+  $("score").textContent = "–"; $("score").className = "big"; $("badge").textContent = label; $("badge").className = "";
+  $("meter").value = 0; $("owner").textContent = "–"; $("hash").textContent = ""; $("fallback").hidden = true;
+  $("anatomy").replaceChildren(); $("findings").replaceChildren(el("li", why, "mute"));
+  buttons.forEach(id => $(id).disabled = true);
 }
-function reset(verdict = "Not scanned", summary = "Enter a link or pick a sample.") {
-  report = null;
-  setGauge(null, "info", verdict, summary);
-  $("findings").replaceChildren(el("li", "Scan a link to see which rules it triggers.", "mute"));
-  $("fallback").hidden = true;
-  $("result").classList.remove("stale");
-}
-function scan() {
+async function scan(remember = true) {
   clearTimeout(pending);
-  const p = parse($("url").value);
-  if (p.error) {
-    reset("Can't scan", p.error);
-    $("anatomy").replaceChildren(el("span", p.error, "mute"));
-    $("msg").textContent = p.error;
-    return;
+  const { p, r } = check($("url").value);
+  if (!r) { reset("Can't scan", p.error); return; }
+  reset();
+  const turn = run;
+  report = r;
+  $("score").textContent = r.score; $("score").className = "big " + r.level;
+  $("badge").textContent = r.verdict; $("badge").className = r.level; $("meter").value = r.score;
+  anatomy(p, r.findings);
+  $("findings").replaceChildren(...(r.findings.length ? r.findings.map(findingItem) : [el("li", "No rules triggered.", "mute")]));
+  $("msg").textContent = `${r.verdict}, ${r.score} of 100.`;
+  if ($("hashing").checked) {
+    const sha = await fingerprint(redact(r.input)).catch(() => null);
+    if (turn !== run) return;
+    if (sha) r.sha256 = sha;
+    $("hash").textContent = sha ? "SHA-256 " + sha : "Fingerprints need HTTPS or a modern browser.";
   }
-  report = analyze(p);
-  $("fallback").hidden = true;
-  $("result").classList.remove("stale");
-  setGauge(report.score, report.level, report.verdict,
-    report.score ? `Real destination: ${report.host || "none"}` : "No warning signs matched. That is not proof of safety.");
-  renderAnatomy(p, report.findings);
-  $("findings").replaceChildren(...(report.findings.length ? report.findings.map(f => {
-    const li = el("li"), head = el("div");
-    head.append(el("strong", `${{ high: "High", mid: "Medium", info: "Info" }[f.severity]}: ${f.title}`, f.severity),
-      el("span", `${f.id}, +${f.weight}`, "id"));
-    li.append(head, el("div", f.why, "mute"));
-    return li;
-  }) : [el("li", "No rules triggered.", "mute")]));
-  $("msg").textContent = "Scan complete.";
-  const url = $("mask").checked ? redact(p.text) : p.text;
-  history = [{ url, score: report.score, level: report.level, at: report.scannedAt },
-    ...history.filter(h => h.url !== url)].slice(0, 50);
-  save(); renderHistory();
-}
-
-/* ---------- history ---------- */
-const KEY = "phish-history-v1", MASK_KEY = "phish-mask-v1";
-let history = [];
-try {
-  const saved = JSON.parse(localStorage.getItem(KEY));
-  if (Array.isArray(saved)) history = saved.filter(h => h && typeof h.url === "string" && ["low","mid","high"].includes(h.level));
-} catch {}
-try { $("mask").checked = localStorage.getItem(MASK_KEY) !== "off"; } catch {}
-function save() {
-  if ($("mask").checked) history = history.map(h => ({ ...h, url: redact(h.url) }));
-  try { localStorage.setItem(KEY, JSON.stringify(history)); }
-  catch { $("msg").textContent = "History could not be saved in this browser."; }
+  buttons.forEach(id => $(id).disabled = false);
+  if (!remember) return;
+  const url = $("mask").checked ? redact(r.input) : r.input;
+  entries = [{ url, score: r.score, level: r.level, sha256: r.sha256 }, ...entries.filter(h => h.url !== url)].slice(0, 50);
+  persist(); renderHistory();
 }
 function renderHistory() {
   const q = $("filter").value.toLowerCase(), level = $("level").value;
-  const rows = history.filter(h => h.url.toLowerCase().includes(q) && (!level || h.level === level));
+  const rows = entries.filter(h => h.url.toLowerCase().includes(q) && (!level || h.level === level));
   $("history").replaceChildren(...(rows.length ? rows.map(h => {
     const li = el("li"), b = el("button");
-    b.type = "button";
-    b.append(el("strong", `${h.score} ${{ low: "Low", mid: "Suspicious", high: "High" }[h.level]}`, h.level), el("div", h.url));
-    b.onclick = () => { $("url").value = h.url; scan(); };
-    li.append(b);
-    return li;
-  }) : [el("li", history.length ? "No scans match this filter." : "Your scans will appear here.", "mute")]));
-  $("wipe").disabled = !history.length;
+    b.append(el("strong", h.score + " ", h.level), el("code", show(h.url)));
+    if (h.sha256) b.append(el("div", "SHA-256 " + String(h.sha256).slice(0, 16) + "…", "mute"));
+    b.onclick = () => { $("url").value = h.url; scan(); $("url").focus(); };
+    li.append(b); return li;
+  }) : [el("li", "Nothing to show.", "mute")]));
 }
 
-/* ---------- export ---------- */
-const defang = s => s.replace(/^http/i, "hxxp").replace(/\./g, "[.]").replace(/`/g, "%60").replace(/[\r\n]/g, " ");
-const markdown = r => [`## Phishing Detector report`, ``, `- URL (defanged): \`${defang(r.input)}\``,
-  `- Verdict: **${r.verdict}** (${r.score}/100)`, `- Scanned: ${r.scannedAt}`, ``, `### Findings`,
-  ...(r.findings.length ? r.findings.map(f => `- [${f.severity}] ${f.id} (+${f.weight}) ${f.title}: \`${defang(f.why)}\``) : ["- None"]),
-  ``, `_Heuristic check only, not a reputation or sandbox result._`].join("\n");
+/* ---------- compare ---------- */
+function compare() {
+  const sides = [check($("a").value), check($("b").value)];
+  $("pair").replaceChildren(); $("same").textContent = "";
+  const bad = sides.find(s => !s.r);
+  if (bad) { $("same").textContent = bad.p.error; return; }
+  const names = sides.map(s => unicodeHost(s.r.host));
+  sides.forEach(({ r }, i) => {
+    const box = el("div"), host = el("code"), other = [...names[1 - i]];
+    [...names[i]].forEach((c, n) => host.append(c === other[n] ? c : el("mark", c.charCodeAt(0) > 127 ? `${c} U+${c.codePointAt(0).toString(16).toUpperCase()}` : c)));
+    const list = el("ul"); list.append(...r.findings.map(findingItem));
+    box.append(el("h2", `${r.verdict}, ${r.score}`, r.level), el("div", "Host"), host, el("div", "Owner: " + r.registeredDomain), list);
+    $("pair").append(box);
+  });
+  const [x, y] = sides.map(s => s.r);
+  $("same").textContent = x.registeredDomain === y.registeredDomain ? `Same owner: ${x.registeredDomain}` : `Different owners: ${x.registeredDomain} and ${y.registeredDomain}`;
+}
 
-$("copy").onclick = async () => {
-  if (!report) return;
-  const text = markdown(report);
-  try { await navigator.clipboard.writeText(text); $("msg").textContent = "Report copied."; }
-  catch {
-    const box = $("fallback");
-    box.hidden = false; box.value = text; box.select();
-    $("msg").textContent = "Copying is blocked here. The report is selected below: press Ctrl+C or ⌘C.";
+/* ---------- bulk ---------- */
+function extract(text) {
+  const live = text.slice(0, 100000).replace(/hxxp/gi, "http").replace(/\[\.\]/g, ".");
+  const found = live.match(/(?:\b(?:https?|ftp):\/\/|\bwww\.|\bdata:(?=[a-z]+\/|[;,]))[^\s<>"'`]{1,3000}/gi) || [];
+  return [...new Set(found.map(u => u.replace(/[.,;:!?)}]+$/, "")))];
+}
+let batch = [];
+async function runBulk() {
+  const all = extract($("text").value);
+  const out = [];
+  for (const link of all.slice(0, 25)) {
+    const { r } = check(link);
+    if (!r) continue;
+    if ($("hashing").checked) r.sha256 = await fingerprint(redact(r.input)).catch(() => null);
+    out.push(r);
   }
-};
-$("download").onclick = () => {
-  if (!report) return;
-  const a = el("a");
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }));
-  a.download = "phishing-report.json";
-  document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  $("msg").textContent = "Report download started.";
-};
+  batch = out;
+  $("results").replaceChildren(...out.map(r => {
+    const li = el("li"), b = el("button");
+    b.append(el("strong", `${r.score} ${r.verdict} `, r.level), el("code", defang(r.input)));
+    b.onclick = () => { $("url").value = r.input; setMode("single"); scan(); };
+    li.append(b); return li;
+  }));
+  $("csv").disabled = $("json").disabled = !out.length;
+  $("msg").textContent = `${out.length} scanned.` + (all.length > 25 ? ` ${all.length - 25} more were skipped (limit 25).` : "");
+}
+const cell = v => { const s = String(v ?? ""); return `"${(/^[=+\-@\t\r]/.test(s) ? "'" + s : s).replace(/"/g, '""')}"`; };
+$("csv").onclick = () => saveFile("phishing-bulk.csv", [["url_defanged","score","verdict","owner","rules","sha256"],
+  ...batch.map(r => [defang(r.input), r.score, r.verdict, r.registeredDomain, r.findings.map(f => f.id).join(" "), r.sha256])].map(row => row.map(cell).join(",")).join("\r\n"), "text/csv");
+$("json").onclick = () => saveFile("phishing-bulk.json", JSON.stringify({ schemaVersion: SCHEMA_VERSION, ruleVersion: RULE_VERSION, reports: batch }, null, 2), "application/json");
+async function readFile(file) {
+  if (!file) return;
+  if (file.size > 200000) { $("msg").textContent = "Use a text file under 200 KB."; return; }
+  $("text").value = (await file.text()).slice(0, 100000);
+}
+
+/* ---------- language ---------- */
+// English is the source text. Reports and exports stay in English; rule IDs and links are never translated.
+const RU = Object.fromEntries(`
+Reads a link without visiting it. These are heuristics: a low score is not proof of safety, and they don't replace reputation feeds or sandboxing.|Разбирает ссылку, не открывая её. Это эвристики: низкий балл не доказывает безопасность и не заменяет репутационные базы и песочницу.
+Single link|Одна ссылка
+Compare two|Сравнить две
+Bulk and text|Список и текст
+Enter scans. Esc clears.|Enter — проверить, Esc — очистить.
+Scan|Проверить
+Paste|Вставить
+Clear|Очистить
+Paste a link|Вставьте ссылку
+URL to check|Ссылка для проверки
+Demo case|Демо-пример
+Ordinary site|Обычный сайт
+Lookalike letters|Похожие буквы
+Shortener|Сокращатель
+@ trick|Трюк с @
+Not scanned|Не проверено
+Not scanned yet|Ещё не проверено
+Can't scan|Не удалось проверить
+Press Enter to scan.|Нажмите Enter для проверки.
+Scan a link to see which rules it triggers.|Проверьте ссылку, чтобы увидеть сработавшие правила.
+No rules triggered.|Ни одно правило не сработало.
+Low Risk|Низкий риск
+Suspicious|Подозрительно
+High Risk|Высокий риск
+Low|Низкий
+High|Высокий
+All|Все
+Copy Markdown|Копировать Markdown
+Download JSON|Скачать JSON
+Copy defanged link|Копировать обезвреженную
+Copy permalink|Копировать постоянную ссылку
+Add SHA-256 fingerprint of the masked link|Добавить отпечаток SHA-256 замаскированной ссылки
+Fingerprints need HTTPS or a modern browser.|Для отпечатка нужен HTTPS или современный браузер.
+Actual owner (eTLD+1)|Настоящий владелец (eTLD+1)
+None: this is not a website address|Нет: это не адрес сайта
+URL anatomy|Структура ссылки
+Findings|Находки
+History|История
+Filter|Фильтр
+Filter history|Фильтр истории
+Verdict filter|Фильтр по вердикту
+Mask sensitive query params when saving|Маскировать секретные параметры при сохранении
+Applies to new scans only. Values already redacted cannot be restored. Reports are not masked.|Действует только на новые проверки. Скрытые значения восстановить нельзя. Отчёты не маскируются.
+Clear history|Очистить историю
+Press again to delete all|Нажмите ещё раз, чтобы удалить всё
+Nothing to show.|Пока пусто.
+First URL|Первая ссылка
+Second URL|Вторая ссылка
+Link you trust|Ссылка, которой доверяете
+Link you doubt|Сомнительная ссылка
+Compare|Сравнить
+Host|Хост
+Text containing links|Текст со ссылками
+Paste an email or a list, or drop a .txt file here. Links need http, https, www or data: to be found.|Вставьте письмо или список или перетащите сюда .txt. Находятся ссылки с http, https, www или data:.
+Choose a text file|Выберите текстовый файл
+Extract and scan|Извлечь и проверить
+Export CSV|Экспорт CSV
+Export JSON|Экспорт JSON
+Use a text file under 200 KB.|Нужен текстовый файл меньше 200 КБ.
+Trusted domains (saved only in this browser)|Доверенные домены (только в этом браузере)
+One domain per line. Softer signals stop counting. Credentials, data: links, hidden or lookalike characters and similar threats still do.|По одному домену в строке. Слабые сигналы перестают учитываться. Данные перед @, ссылки data:, скрытые и похожие символы и подобные угрозы учитываются всегда.
+Trusted domains|Доверенные домены
+Save list|Сохранить список
+Allowlist saved. Scan again to apply it.|Список сохранён. Проверьте ссылку снова.
+Rule weights and legend|Веса правил и обозначения
+0–24 Low, 25–59 Suspicious, 60–100 High. Weights add up and stop at 100.|0–24 — низкий риск, 25–59 — подозрительно, 60–100 — высокий. Веса складываются, максимум 100.
+Run self-tests|Запустить самотесты
+Copied.|Скопировано.
+Copying is blocked. The text is selected: press Ctrl+C or ⌘C.|Копирование заблокировано. Текст выделен: нажмите Ctrl+C или ⌘C.
+Clipboard is blocked. Press Ctrl+V or ⌘V in the field.|Буфер обмена недоступен. Нажмите Ctrl+V или ⌘V в поле.
+This browser refused to save.|Браузер не разрешил сохранить данные.
+Enter a link to scan.|Введите ссылку.
+Links over 4,000 characters aren't scanned.|Ссылки длиннее 4000 символов не проверяются.
+A web address can't contain spaces. Paste only the link.|В адресе не может быть пробелов. Вставьте только ссылку.
+This isn't a readable URL. Check for typos in the host or port.|Это не читаемый URL. Проверьте хост и порт.
+Add a full host name, such as example.com.|Укажите полное имя хоста, например example.com.
+Scheme|Схема
+Content|Содержимое
+User info|Данные перед @
+Subdomains|Поддомены
+IP host|IP-адрес
+Registered name|Зарегистрированное имя
+Suffix|Суффикс
+Port|Порт
+Path|Путь
+Query and fragment|Запрос и фрагмент
+Hidden or direction characters|Скрытые символы и смена направления
+HTTP, unusual port, sign-in on a port|HTTP, необычный порт, вход на порту
+Script or data link (25 for other odd schemes)|Ссылка script или data (25 для других схем)
+Base64 data|Данные Base64
+IP host (+20 if disguised)|IP вместо имени (+20, если замаскирован)
+Subdomains, punycode, mixed alphabets, suffix, hyphens (10–40)|Поддомены, punycode, смесь алфавитов, суффикс, дефисы (10–40)
+Brand imitation (25–50)|Имитация бренда (25–50)
+Text before @|Текст перед @
+Encoding, file names, embedded links, length (8–35)|Кодирование, имена файлов, вложенные ссылки, длина (8–35)
+Sign-in words, up to 18 per part|Слова о входе, до 18 на часть
+Redirect to another host|Переадресация на другой хост
+Sensitive or random values (8–10)|Секретные или случайные значения (8–10)
+`.trim().split("\n").map(line => line.split("|")));
+const RU_TITLES = { "PRO-00": "Схема не указана", "PRO-01": "Незашифрованный HTTP", "PRO-02": "Нестандартный порт", "PRO-03": "Необычная или не веб-схема", "PRO-04": "Страница входа на необычном порту",
+  "HST-01": "IP-адрес вместо имени", "HST-02": "Замаскированный IP-адрес", "HST-03": "Много поддоменов", "HST-04": "Интернационализированный хост (punycode)", "HST-05": "Подмена или смесь алфавитов", "HST-06": "Рискованная доменная зона", "HST-07": "Много дефисов",
+  "TYP-01": "Имитация бренда", "TYP-02": "Бренд на неофициальном домене", "TYP-03": "Похоже на бренд", "TYP-04": "Бренд внутри другого имени", "TYP-05": "Бренд в поддомене", "TYP-06": "Бренд вместе со словом доверия",
+  "SHR-01": "Сокращённая ссылка", "OBF-01": "Текст перед @ — не сайт", "OBF-02": "Многослойное кодирование", "OBF-03": "Закодированное имя хоста", "OBF-04": "Двойное расширение файла", "OBF-05": "Ссылка внутри запроса", "OBF-06": "Очень длинный URL",
+  "KEY-01": "Слова о входе или срочности", "DAT-01": "Данные в Base64", "QRY-01": "Секретные данные в ссылке", "QRY-02": "Случайный на вид токен", "RDR-01": "Переадресация на другой сайт", "INV-01": "Невидимые символы или смена направления", "TRU-00": "Домен в вашем списке доверенных" };
+const known = s => RU[s] || s;
+const PATTERNS = [
+  [/^(Low Risk|Suspicious|High Risk), (\d+) of 100\.$/, m => `${known(m[1])}: ${m[2]} из 100.`],
+  [/^(Low Risk|Suspicious|High Risk), (\d+)$/, m => `${known(m[1])}, ${m[2]}`],
+  [/^(\d+) (Low Risk|Suspicious|High Risk)$/, m => `${m[1]} ${known(m[2])}`],
+  [/^(.+) \(flagged\)$/, m => `${known(m[1])} (риск)`],
+  [/^Displays as (.+)$/, m => `Отображается как ${m[1]}`], [/^Can be read as (.+)$/, m => `Читается как ${m[1]}`], [/^Typed as (.+)$/, m => `Введено как ${m[1]}`],
+  [/^Owner: (.+)$/, m => `Владелец: ${m[1]}`], [/^Same owner: (.+)$/, m => `Один владелец: ${m[1]}`], [/^Different owners: (.+) and (.+)$/, m => `Разные владельцы: ${m[1]} и ${m[2]}`],
+  [/^(\d+) scanned\.(?: (\d+) more were skipped \(limit 25\)\.)?$/, m => `Проверено: ${m[1]}.` + (m[2] ? ` Пропущено: ${m[2]} (лимит 25).` : "")],
+  [/^([A-Z]{3}-[^:]+): (.+)\. Up to (\d+)\.$/, m => `${m[1]}: ${known(m[2])}. До ${m[3]}.`],
+  [/^(\d+) passed, (\d+) failed(.*)$/, m => `Пройдено: ${m[1]}, ошибок: ${m[2]}${m[3]}`]
+];
+function toRussian(text, ruleId) {
+  if (ruleId) return RU_TITLES[ruleId] || text;
+  if (RU[text]) return RU[text];
+  for (const [pattern, build] of PATTERNS) { const m = text.match(pattern); if (m) return build(m); }
+  return text;
+}
+let lang = load("phish-lang-v1") === "ru" ? "ru" : "en";
+const originals = new WeakMap();
+function translateText(node) {
+  const parent = node.parentElement;
+  if (!parent || parent.closest("code, textarea, mark, script")) return;
+  let seen = originals.get(node);
+  if (!seen || node.nodeValue !== seen.shown) seen = { en: node.nodeValue };
+  const text = seen.en.trim();
+  // A finding title is the <strong> right before its rule ID.
+  const ruleId = parent.tagName === "STRONG" && parent.nextElementSibling?.textContent.match(/^([A-Z]{3}-\d\d) \+/)?.[1];
+  seen.shown = lang === "ru" && text ? seen.en.replace(text, () => toRussian(text, ruleId)) : seen.en;
+  originals.set(node, seen);
+  if (node.nodeValue !== seen.shown) node.nodeValue = seen.shown;
+}
+function translateTree(root) {
+  if (root.nodeType === 3) return translateText(root);
+  const walker = document.createTreeWalker(root, 4);
+  while (walker.nextNode()) translateText(walker.currentNode);
+}
+function translateAttributes() {
+  for (const node of document.querySelectorAll("[placeholder], [aria-label]"))
+    for (const name of ["placeholder", "aria-label"]) {
+      if (!node.hasAttribute(name)) continue;
+      const key = "en-" + name;
+      if (!node.hasAttribute(key)) node.setAttribute(key, node.getAttribute(name));
+      const en = node.getAttribute(key);
+      node.setAttribute(name, lang === "ru" ? RU[en] || (en === "Risk score" ? "Оценка риска" : en === "Mode" ? "Режим" : en === "Language" ? "Язык" : en) : en);
+    }
+}
+function setLanguage(next) {
+  lang = next;
+  document.documentElement.lang = lang;
+  for (const b of document.querySelectorAll("[data-lang]")) b.setAttribute("aria-pressed", b.dataset.lang === lang);
+  translateAttributes();
+  translateTree(document.body);
+}
+// Results are rendered in English, then translated as they appear.
+new MutationObserver(changes => {
+  for (const change of changes)
+    if (change.type === "characterData") translateText(change.target);
+    else change.addedNodes.forEach(translateTree);
+}).observe(document.body, { subtree: true, childList: true, characterData: true });
+document.querySelectorAll("[data-lang]").forEach(b => b.onclick = () => { setLanguage(b.dataset.lang); store("phish-lang-v1", lang); });
+
+/* ---------- self-tests ---------- */
+function runDetectorTests() {
+  const ids = u => { const p = parse(u); return p.error ? [] : analyze(p).findings.map(f => f.id); };
+  const cases = {
+    "IPv6 with port": parse("http://[2001:db8::1]:8080/").rawHost === "[2001:db8::1]",
+    "punycode": punyDecode("XN--MNCHEN-3YA") === "münchen",
+    "homoglyph": ids("https://\u0440\u0430ypal.com").includes("TYP-01"),
+    "BiDi override": ids("https://example.com/\u202Egpj.exe").includes("INV-01"),
+    "zero width": ids("https://exa\u200Bmple.com").includes("INV-01"),
+    "accountant and updated": !ids("https://example.com/accountant/updated").includes("KEY-01"),
+    "@ trick": ids("https://google.com@example.net").includes("OBF-01"),
+    "data base64": ids("data:text/html;base64,PGgxPg==").includes("DAT-01"),
+    "query redaction": redact("https://a.com/?token=abc&q=1") === "https://a.com/?token=[REDACTED]&q=1",
+    "open redirect": ids("https://example.com/?next=https://example.net").includes("RDR-01"),
+    "combo squat": ids("https://paypal-login.com").includes("TYP-06"),
+    "owner": parse("https://bit.ly/x").domain === "bit.ly" && parse("https://a.b.co.uk").domain === "b.co.uk"
+  };
+  const failed = Object.keys(cases).filter(k => !cases[k]);
+  console.table(cases);
+  return { passed: Object.keys(cases).length - failed.length, failed };
+}
+window.runDetectorTests = runDetectorTests;
 
 /* ---------- events ---------- */
-function preview() {
-  const p = parse($("url").value);
-  if (p.error) $("anatomy").replaceChildren(el("span", $("url").value ? p.error : "The parts of your link appear here as you type.", "mute"));
-  else renderAnatomy(p, analyze(p).findings);
-  const stale = !!report && report.input !== clean($("url").value);
-  $("result").classList.toggle("stale", stale);
-  $("msg").textContent = stale ? "Link changed. Scan again to update the verdict." : "Press Enter to scan, Esc to clear.";
+function setMode(mode) {
+  for (const b of document.querySelectorAll("[data-mode]")) {
+    b.setAttribute("aria-pressed", b.dataset.mode === mode);
+    $(b.dataset.mode).hidden = b.dataset.mode !== mode;
+  }
 }
-function clearInput() { clearTimeout(pending); $("url").value = ""; reset(); preview(); $("url").focus(); }
+document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => { setMode(b.dataset.mode); $({ single: "url", compare: "a", bulk: "text" }[b.dataset.mode]).focus(); });
 let pending;
-$("url").addEventListener("input", () => { clearTimeout(pending); pending = setTimeout(preview, 150); });
-$("url").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) scan(); });
-document.addEventListener("keydown", e => { if (e.key === "Escape") clearInput(); });
-$("scan").onclick = scan;
-$("clear").onclick = clearInput;
+$("url").oninput = () => {
+  clearTimeout(pending);
+  pending = setTimeout(() => {
+    reset("Not scanned yet", "Press Enter to scan.");
+    const { p, r } = check($("url").value);
+    if (r) anatomy(p, r.findings);
+  }, 150);
+};
+const onEnter = (id, fn) => $(id).onkeydown = e => { if (e.key === "Enter" && !e.isComposing) fn(); };
+onEnter("url", () => scan()); onEnter("a", compare); onEnter("b", compare);
+function clearAll() {
+  clearTimeout(pending);
+  if (!$("single").hidden) { $("url").value = ""; reset(); $("url").focus(); }
+  else if (!$("compare").hidden) { $("a").value = $("b").value = $("same").textContent = ""; $("pair").replaceChildren(); $("a").focus(); }
+  else { $("text").value = ""; $("results").replaceChildren(); batch = []; $("csv").disabled = $("json").disabled = true; $("text").focus(); }
+}
+document.onkeydown = e => { if (e.key === "Escape") clearAll(); };
+$("scan").onclick = () => scan(); $("clear").onclick = clearAll; $("diff").onclick = compare; $("run").onclick = runBulk;
 $("paste").onclick = async () => {
-  try { $("url").value = (await navigator.clipboard.readText()).trim(); preview(); }
-  catch { $("msg").textContent = "Clipboard access is blocked. Press Ctrl+V or ⌘V in the field."; }
+  try { $("url").value = await navigator.clipboard.readText(); $("url").oninput(); }
+  catch { $("msg").textContent = "Clipboard is blocked. Press Ctrl+V or ⌘V in the field."; }
   $("url").focus();
 };
-for (const [name, url] of [
-  ["Safe domain", "https://www.wikipedia.org/wiki/Phishing"],
-  ["Homograph", "https://www.\u0440\u0430ypal.com/signin"],
-  ["Deceptive subdomain", "http://paypal.com.account-check.example.top/login/update?next=%252Fwallet"],
-  ["Shortener", "https://bit.ly/3xAmPle"],
-  ["IP with @ trick", "http://www.google.com@192.0.2.10:8080/verify/invoice.pdf.exe"]
-]) {
-  const b = el("button", name); b.type = "button"; b.title = url;
+const DEMO = "http://paypal.com.secure-login.example.top:8080/verify/account?next=https%3A%2F%2Fexample.net%2Fc&session=Zx8qP2mN7vLk4RtY9wBc3HsD6fGj1aQe";
+for (const [name, url] of [["Demo case", DEMO], ["Ordinary site", "https://www.wikipedia.org/wiki/Phishing"], ["Lookalike letters", "https://\u0440\u0430ypal.com/signin"],
+  ["Shortener", "https://bit.ly/3xAmPle"], ["@ trick", "http://www.google.com@192.0.2.10/invoice.pdf.exe"]]) {
+  const b = el("button", name);
   b.onclick = () => { $("url").value = url; scan(); };
   $("presets").append(b);
 }
+$("copy").onclick = () => copy(["## Phishing Detector report", "", `- URL (defanged): \`${defang(report.input)}\``, `- Verdict: **${report.verdict}** (${report.score}/100)`,
+  `- Owner: \`${defang(report.registeredDomain)}\``, `- Rules: ${report.ruleVersion}`, report.sha256 ? `- SHA-256: ${report.sha256}` : "", "", "### Findings",
+  ...report.findings.map(f => `- ${f.id} (+${f.weight}) ${f.title}: \`${defang(f.why)}\``), "", "_Heuristic check only._"].join("\n"));
+$("download").onclick = () => saveFile("phishing-report.json", JSON.stringify(report, null, 2), "application/json");
+$("defanged").onclick = () => copy(defang(report.input));
+$("permalink").onclick = () => copy(location.href.split("#")[0] + "#url=" + encodeURIComponent(redact(report.input)));
+function fromHash() {
+  if (!location.hash.startsWith("#url=")) return;
+  try { $("url").value = decodeURIComponent(location.hash.slice(5)); } catch { return; }
+  setMode("single"); scan(false);
+}
+window.onhashchange = fromHash;
+$("file").onchange = e => readFile(e.target.files[0]);
+$("text").ondragover = e => e.preventDefault();
+$("text").ondrop = e => { if (e.dataTransfer.files.length) { e.preventDefault(); readFile(e.dataTransfer.files[0]); } };
+$("mask").checked = load("phish-mask-v2") !== false;
+$("mask").onchange = () => store("phish-mask-v2", $("mask").checked);
 $("filter").oninput = $("level").onchange = renderHistory;
 let armed;
 $("wipe").onclick = () => {
-  if (!armed) {
-    $("wipe").textContent = "Click again to delete all";
-    armed = setTimeout(() => { armed = null; $("wipe").textContent = "Clear history"; }, 4000);
-    return;
-  }
-  clearTimeout(armed); armed = null;
-  history = []; save(); renderHistory();
-  $("wipe").textContent = "Clear history";
+  if (!armed) { $("wipe").textContent = "Press again to delete all"; armed = setTimeout(() => { armed = null; $("wipe").textContent = "Clear history"; }, 4000); return; }
+  clearTimeout(armed); armed = null; $("wipe").textContent = "Clear history";
+  entries = []; persist(); try { localStorage.removeItem("phish-history-v1"); } catch {} renderHistory();
 };
-$("mask").onchange = () => {
-  try { localStorage.setItem(MASK_KEY, $("mask").checked ? "on" : "off"); } catch {}
-  save(); renderHistory();
+$("trusted").value = trusted.join("\n");
+$("savetrust").onclick = () => {
+  trusted = [...new Set($("trusted").value.split(/\s+/).map(d => { try { return new URL("https://" + d.replace(/^https?:\/\//i, "")).hostname; } catch { return ""; } }).filter(d => d.includes(".")))].slice(0, 100);
+  $("trusted").value = trusted.join("\n");
+  if (store("phish-trust-v1", trusted)) $("msg").textContent = "Allowlist saved. Scan again to apply it.";
 };
-if (history.length) save();
-renderHistory();
+$("legend").append(...[["INV-01",60,"Hidden or direction characters"],["PRO-01/02/04",15,"HTTP, unusual port, sign-in on a port"],["PRO-03",70,"Script or data link (25 for other odd schemes)"],["DAT-01",20,"Base64 data"],
+  ["HST-01/02",35,"IP host (+20 if disguised)"],["HST-03 to 07",40,"Subdomains, punycode, mixed alphabets, suffix, hyphens (10–40)"],["TYP-01 to 06",50,"Brand imitation (25–50)"],["SHR-01",30,"Shortener"],
+  ["OBF-01",45,"Text before @"],["OBF-02 to 06",35,"Encoding, file names, embedded links, length (8–35)"],["KEY-01",18,"Sign-in words, up to 18 per part"],["RDR-01",25,"Redirect to another host"],["QRY-01/02",10,"Sensitive or random values (8–10)"]]
+  .map(([id, w, text]) => el("li", `${id}: ${text}. Up to ${w}.`)));
+$("tests").onclick = () => { const r = runDetectorTests(); $("testout").textContent = `${r.passed} passed, ${r.failed.length} failed ${r.failed.join(", ")}`; };
+reset(); renderHistory(); fromHash(); setLanguage(lang);
 </script>
 </body>
 </html>
