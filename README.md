@@ -20,6 +20,8 @@ other parameters can still identify you.
 Heuristics only, not a reputation feed or sandbox. The brand list and domain suffix list are
 short and do not replace the Public Suffix List. A low score does not mean a link is safe.
 
+Try it: https://kiberpopivas.github.io/phishing-detector/
+
 ---
 
 # README (RU)
@@ -37,5 +39,6 @@ short and do not replace the Public Suffix List. A low score does not mean a lin
 ## Приватность
 История и белый список хранятся в `localStorage`. Единственный внешний ресурс — Google Fonts. В постоянных ссылках известные секретные параметры маскируются, но перед отправкой всё равно проверяй ссылку: пути и другие параметры могут раскрыть лишнее.
 
+Попробуй: https://kiberpopivas.github.io/phishing-detector/
 ## Ограничения
 Только эвристики — это не фид репутации и не песочница. Список брендов и суффиксов доменов короткий и не заменяет Public Suffix List. Низкий балл не гарантирует безопасность ссылки.
